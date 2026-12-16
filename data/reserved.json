@@ -2,15 +2,5 @@
  "1315-1": {
   "org": "TEST – Claude check",
   "at": "2026-12-16T18:42:54.831Z"
- },
- "1202-2": {
-  "parts": [
-   {
-    "pid": "1202-2.mxqk7bo2khu5",
-    "org": "TEST partial – Claude",
-    "qty": 10,
-    "at": "2026-12-16T20:04:42.104Z"
-   }
-  ]
  }
 }
