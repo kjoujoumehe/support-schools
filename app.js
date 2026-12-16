@@ -79,8 +79,44 @@ $('vSchool').addEventListener('click', () => setView('school'));
 $('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; const k = b.dataset.cat; cats.has(k) ? cats.delete(k) : cats.add(k); render(); });
 function flash(t) { const a = $('access'); a.textContent = t; a.hidden = !t; }
 
+// ---- sign-in ----
+let me = null, tok = '';
+try { tok = localStorage.getItem('tok') || ''; } catch {}
+const authH = () => (tok ? { Authorization: 'Bearer ' + tok } : {});
+const ready = () => API && !API.includes('YOUR-NAME');
+function showGate(msg) { document.body.classList.add('locked'); if (msg) $('iErr').textContent = msg; }
+function enter(user) {
+  me = user; $('whoOrg').textContent = me.org; $('who').hidden = false;
+  document.body.classList.remove('locked'); window.scrollTo(0, 0);
+  render(); loadStatus();
+}
+function signOut(msg) { tok = ''; me = null; try { localStorage.removeItem('tok'); } catch {} $('who').hidden = true; showGate(msg); }
+function gateTab(up) { $('fUp').hidden = !up; $('fIn').hidden = up; $('tUp').setAttribute('aria-pressed', up); $('tIn').setAttribute('aria-pressed', !up); (up ? $('uOrg') : $('iEmail')).focus(); }
+$('tIn').addEventListener('click', () => gateTab(false));
+$('tUp').addEventListener('click', () => gateTab(true));
+$('signOut').addEventListener('click', () => signOut(''));
+async function auth(path, body, errEl) {
+  if (!ready()) { errEl.textContent = 'Sign-in is not connected yet. Please try again later.'; return; }
+  errEl.textContent = 'Please wait…';
+  const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  if (!r) { errEl.textContent = 'Could not reach the server. Please try again.'; return; }
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    errEl.textContent = ({ login: 'Wrong email or password. · البريد أو كلمة المرور غير صحيحة.', exists: 'An account with this email already exists. Please sign in. · هذا البريد مسجّل مسبقاً.', email: 'Please enter a valid email.', password: 'The password needs at least 8 characters.', org: 'Please enter your organisation name.' })[out.error] || 'That did not work. Please try again.';
+    return;
+  }
+  tok = out.token; try { localStorage.setItem('tok', tok); } catch {}
+  errEl.textContent = ''; enter({ org: out.org, email: out.email });
+}
+$('fIn').addEventListener('submit', (e) => { e.preventDefault(); auth('/login', { email: $('iEmail').value.trim(), password: $('iPass').value }, $('iErr')); });
+$('fUp').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if ($('uPass').value !== $('uPass2').value) { $('uErr').textContent = 'The two passwords do not match. · كلمتا المرور غير متطابقتين.'; return; }
+  auth('/register', { org: $('uOrg').value.trim(), email: $('uEmail').value.trim(), password: $('uPass').value, website: $('uWeb').value }, $('uErr'));
+});
+
 async function loadStatus() {
-  if (!API || API.includes('YOUR-NAME')) { flash('Reservations are not connected yet (set the Worker address in config.js).'); return; }
+  if (!ready()) { flash('Reservations are not connected yet (set the Worker address in config.js).'); return; }
   try {
     const r = await fetch(API + '/status', { cache: 'no-store' });
     if (!r.ok) throw new Error();
@@ -96,30 +132,34 @@ $('list').addEventListener('click', (e) => {
   current = ITEMS.find((n) => n.id === p.dataset.pick); if (!current) return;
   const s = SCH[current.cerd];
   $('dWhat').innerHTML = `<b>${esc(current.item)}</b> (${esc(qtyTxt(current).toLowerCase())}) for <b>${esc(s.name)}</b>, ${esc(s.caza)}<span class="ar">${esc(current.item_ar)} – ${esc(s.name_ar)}</span>`;
-  $('msg').textContent = ''; $('fOk').disabled = false;
+  $('fOrgShow').textContent = me ? me.org : ''; $('msg').textContent = ''; $('fOk').disabled = false;
   try { $('dlg').showModal(); } catch { $('dlg').setAttribute('open', ''); }
-  $('fOrg').focus();
+  $('fName').focus();
 });
 $('fCancel').addEventListener('click', () => $('dlg').close());
 $('frm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!current || busy) return;
-  const body = { id: current.id, org: $('fOrg').value.trim(), name: $('fName').value.trim(), contact: $('fContact').value.trim(), note: $('fNote').value.trim(), website: $('fWeb').value };
-  if (!body.org || !body.name || !body.contact) { $('msg').textContent = 'Please fill in your organisation, name and contact.'; return; }
+  const body = { id: current.id, name: $('fName').value.trim(), contact: $('fContact').value.trim(), note: $('fNote').value.trim() };
+  if (!body.name || !body.contact) { $('msg').textContent = 'Please fill in the contact person and phone.'; return; }
   busy = true; $('fOk').disabled = true; $('msg').textContent = 'Reserving…';
   try {
-    const r = await fetch(API + '/pledge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(API + '/pledge', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authH() }, body: JSON.stringify(body) });
     const out = await r.json().catch(() => ({}));
+    if (r.status === 401) { $('dlg').close(); signOut('Your session has ended. Please sign in again.'); return; }
     if (r.status === 409) { $('msg').textContent = `Sorry, ${out.org || 'another donor'} has just reserved this request.`; await loadStatus(); return; }
     if (!r.ok) throw new Error(out.error || r.status);
-    reserved[current.id] = { org: body.org, at: new Date().toISOString() };
+    reserved[current.id] = { org: me.org, at: new Date().toISOString() };
     $('dlg').close(); $('frm').reset(); render();
-    flash(`Thank you. ${current.item} for ${SCH[current.cerd].name} is now reserved for ${body.org}. The Ministry team will contact you.`);
+    flash(`Thank you. ${current.item} for ${SCH[current.cerd].name} is now reserved for ${me.org}. The Ministry team will contact you.`);
   } catch { $('msg').textContent = 'That did not save. Please try again in a minute.'; $('fOk').disabled = false; }
   finally { busy = false; }
 });
 
-render();
-loadStatus();
-setInterval(() => { if (!document.hidden) loadStatus(); }, 30000);
+(async () => {
+  if (!tok || !ready()) { showGate(ready() ? '' : 'Sign-in is not connected yet. Please try again later.'); return; }
+  const r = await fetch(API + '/me', { headers: authH(), cache: 'no-store' }).catch(() => null);
+  if (r && r.ok) enter(await r.json()); else signOut(r ? 'Please sign in again.' : 'Could not reach the server. Please try again.');
+})();
+setInterval(() => { if (!document.hidden && me) loadStatus(); }, 30000);
 }

@@ -26,7 +26,8 @@ th{background:var(--ink);color:var(--bg)}#msg{color:var(--hot)}
  <form class="bar" id="login"><input id="key" type="password" placeholder="Admin key" autocomplete="current-password" required><button>Show reservations</button></form>
  <p id="msg" role="status"></p>
  <div class="bar" id="tools" hidden><button class="ghost" id="copy">Copy as CSV</button><button class="ghost" id="reload">Refresh</button></div>
- <div class="scroll" id="wrap" hidden><table><thead><tr><th>Date</th><th>Status</th><th>School</th><th>Item</th><th>Qty</th><th>Organisation</th><th>Contact person</th><th>Email / phone</th><th>Offer</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+ <div class="scroll" id="wrap" hidden><table><thead><tr><th>Date</th><th>Status</th><th>School</th><th>Item</th><th>Qty</th><th>Organisation</th><th>Account email</th><th>Contact person</th><th>Phone</th><th>Offer</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+ <div id="accWrap" hidden><h2 style="margin:28px 0 8px">Donor accounts</h2><p>To reset a forgotten password, remove the account; the organisation then creates a new one with the same email. Their reservations are kept.</p><div class="scroll"><table><thead><tr><th>Created</th><th>Organisation</th><th>Email</th><th></th></tr></thead><tbody id="accRows"></tbody></table></div></div>
 </main>
 <script src="config.js"></script>
 <script>
@@ -41,9 +42,23 @@ async function load() {
   if (!r || r.status === 401) { $('msg').textContent = r ? 'Wrong admin key.' : 'Could not reach the server.'; return; }
   data = ((await r.json()).pledges || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   $('msg').textContent = `${data.filter((p) => p.status === 'reserved').length} active reservations, ${data.length} records in total.`;
-  $('tools').hidden = false; $('wrap').hidden = false;
-  $('rows').innerHTML = data.map((p) => `<tr><td>${esc((p.at || '').slice(0, 10))}</td><td>${esc(p.status)}</td><td>${esc(p.school)} (${esc(p.cerd)})</td><td>${esc(p.item)}</td><td>${esc(p.quantity ?? 'to confirm')}</td><td>${esc(p.org)}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td><td>${esc(p.note)}</td><td>${p.status === 'reserved' ? `<button class="ghost" data-rel="${esc(p.id)}">Release</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10">No reservations yet.</td></tr>';
+  $('tools').hidden = false; $('wrap').hidden = false; loadAcc();
+  $('rows').innerHTML = data.map((p) => `<tr><td>${esc((p.at || '').slice(0, 10))}</td><td>${esc(p.status)}</td><td>${esc(p.school)} (${esc(p.cerd)})</td><td>${esc(p.item)}</td><td>${esc(p.quantity ?? 'to confirm')}</td><td>${esc(p.org)}</td><td>${esc(p.email)}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td><td>${esc(p.note)}</td><td>${p.status === 'reserved' ? `<button class="ghost" data-rel="${esc(p.id)}">Release</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="11">No reservations yet.</td></tr>';
 }
+async function loadAcc() {
+  const r = await fetch(API + '/admin/accounts', { headers: { 'X-Admin-Key': key }, cache: 'no-store' }).catch(() => null);
+  if (!r || !r.ok) return;
+  const a = ((await r.json()).accounts || []).sort((x, y) => (y.created || '').localeCompare(x.created || ''));
+  $('accWrap').hidden = false;
+  $('accRows').innerHTML = a.map((x) => `<tr><td>${esc((x.created || '').slice(0, 10))}</td><td>${esc(x.org)}</td><td>${esc(x.email)}</td><td><button class="ghost" data-del="${esc(x.email)}">Remove</button></td></tr>`).join('') || '<tr><td colspan="4">No accounts yet.</td></tr>';
+}
+$('accRows').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Click again to remove'; return; }
+  b.disabled = true;
+  await fetch(API + '/admin/delete-account', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key }, body: JSON.stringify({ email: b.dataset.del }) }).catch(() => null);
+  loadAcc();
+});
 $('login').addEventListener('submit', (e) => { e.preventDefault(); key = $('key').value; load(); });
 $('reload').addEventListener('click', load);
 $('rows').addEventListener('click', async (e) => {
@@ -54,7 +69,7 @@ $('rows').addEventListener('click', async (e) => {
   load();
 });
 $('copy').addEventListener('click', async () => {
-  const cols = ['at', 'status', 'cerd', 'school', 'caza', 'item', 'quantity', 'org', 'name', 'contact', 'note'];
+  const cols = ['at', 'status', 'cerd', 'school', 'caza', 'item', 'quantity', 'org', 'email', 'name', 'contact', 'note'];
   const csv = [cols.join(',')].concat(data.map((p) => cols.map((c) => '"' + String(p[c] ?? '').replace(/"/g, '""') + '"').join(','))).join('\n');
   try { await navigator.clipboard.writeText(csv); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Copy failed'; }
   setTimeout(() => { $('copy').textContent = 'Copy as CSV'; }, 2000);
