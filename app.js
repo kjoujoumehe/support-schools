@@ -14,7 +14,12 @@ let view = 'need', cats = new Set(), reserved = {}, current = null, busy = false
 try { const v = localStorage.getItem('mv'); if (v === 'school' || v === 'need') view = v; } catch {}
 [...new Set(D.schools.map((s) => s.caza))].sort().forEach((c) => $('caza').add(new Option(c, c)));
 
-const taken = (id) => reserved[id] && reserved[id].org;
+const ITEM = Object.fromEntries(ITEMS.map((n) => [n.id, n]));
+const partsOf = (id) => { const e = reserved[id]; if (!e) return []; if (Array.isArray(e.parts)) return e.parts; return [{ pid: id, org: e.org, qty: ITEM[id] ? ITEM[id].qty : null, at: e.at }]; };
+const leftOf = (n) => { const p = partsOf(n.id); if (n.qty == null) return p.length ? 0 : null; return Math.max(0, n.qty - p.reduce((s, x) => s + (x.qty || 0), 0)); };
+const taken = (id) => leftOf(ITEM[id]) === 0;
+const partial = (n) => partsOf(n.id).length > 0 && !taken(n.id);
+const whoTxt = (n) => partsOf(n.id).map((p) => esc(p.org) + (n.qty != null && p.qty ? ' (' + fmt(p.qty) + ')' : '')).join(', ');
 function filtered() {
   const q = $('q').value.trim().toLowerCase(), cz = $('caza').value, st = $('status').value;
   return ITEMS.filter((n) => {
@@ -31,10 +36,17 @@ function sortSchools(list) {
   const k = $('sort').value, open = (c) => ITEMS.filter((n) => n.cerd === c && !taken(n.id)).length;
   return list.sort((a, b) => k === 'students' ? b.students - a.students : k === 'needs' ? open(b.cerd) - open(a.cerd) || b.students - a.students : k === 'caza' ? a.caza.localeCompare(b.caza) || a.name.localeCompare(b.name) : a.name.localeCompare(b.name));
 }
+function stat(n) {
+  if (taken(n.id)) return `<span class="pl" style="display:block">✓ Fully reserved by ${whoTxt(n)}</span>`;
+  if (partial(n)) return `<span class="pp">${fmt(leftOf(n))} of ${fmt(n.qty)} still needed · reserved: ${whoTxt(n)}</span>`;
+  return '';
+}
 function action(n, short) {
-  const p = reserved[n.id];
-  if (p && p.org) return `<span class="pl">✓ Reserved by ${esc(p.org)}<span class="ar">محجوز من ${esc(p.org)}</span></span>`;
-  return `<button class="go" data-pick="${esc(n.id)}">${short ? 'Support' : 'I can support this'}</button>`;
+  if (short) return taken(n.id) ? '' : `<button class="go" data-pick="${esc(n.id)}">Support</button>`;
+  if (taken(n.id)) return `<span class="pl">✓ Fully reserved by ${whoTxt(n)}<span class="ar">محجوز بالكامل</span></span>`;
+  const btn = `<button class="go" data-pick="${esc(n.id)}">${short ? 'Support' : 'I can support this'}</button>`;
+  if (!partial(n)) return btn;
+  return `<span class="pp">${fmt(leftOf(n))} of ${fmt(n.qty)} still needed · reserved: ${whoTxt(n)}<span class="ar">المتبقي ${leftOf(n)} من ${n.qty}</span></span>${btn}`;
 }
 function extra() {
   if (view !== 'school' || cats.size || $('status').value !== 'all') return [];
@@ -69,7 +81,7 @@ function render() {
     }).join('');
   } else {
     const schools = sortSchools([...new Set([...list.map((n) => n.cerd), ...extra()])].map((c) => SCH[c]));
-    $('list').innerHTML = `<div class="grid" style="margin-top:18px">${schools.map((s) => `<article class="card school"><h3>${esc(s.name)}</h3><span class="ar">${esc(s.name_ar)}</span>${meta(s)}<div class="rows">${noReq(s)}${list.filter((n) => n.cerd === s.cerd).map((n) => `<div class="row${taken(n.id) ? ' taken' : ''}"><span><span class="need">${esc(n.item)}</span> <span class="qty${n.qty == null ? ' tbc' : ''}">· ${esc(n.qty == null ? 'qty to confirm' : fmt(n.qty))}</span><span class="ar" style="font-size:13px">${esc(n.item_ar)} · ${esc(n.qty == null ? 'الكمية تُحدَّد' : n.qty)}</span></span><span class="act">${action(n, true)}</span></div>`).join('')}</div></article>`).join('')}</div>`;
+    $('list').innerHTML = `<div class="grid" style="margin-top:18px">${schools.map((s) => `<article class="card school"><h3>${esc(s.name)}</h3><span class="ar">${esc(s.name_ar)}</span>${meta(s)}<div class="rows">${noReq(s)}${list.filter((n) => n.cerd === s.cerd).map((n) => `<div class="row${taken(n.id) ? ' taken' : ''}"><span><span class="need">${esc(n.item)}</span> <span class="qty${n.qty == null ? ' tbc' : ''}">· ${esc(n.qty == null ? 'qty to confirm' : fmt(n.qty))}</span><span class="ar" style="font-size:13px">${esc(n.item_ar)} · ${esc(n.qty == null ? 'الكمية تُحدَّد' : n.qty)}</span>${stat(n)}</span><span class="act">${action(n, true)}</span></div>`).join('')}</div></article>`).join('')}</div>`;
   }
 }
 function setView(v) { view = v; $('vNeed').setAttribute('aria-pressed', v === 'need'); $('vSchool').setAttribute('aria-pressed', v === 'school'); try { localStorage.setItem('mv', v); } catch {} render(); }
@@ -123,7 +135,7 @@ async function loadStatus() {
     reserved = (await r.json()).reserved || {};
     if ($('access').textContent.startsWith('Reservations could not')) flash('');
     render();
-    if (current && $('dlg').open && taken(current.id) && !busy) { $('msg').textContent = 'Another donor has just reserved this request. Please choose another.'; $('fOk').disabled = true; }
+    if (current && $('dlg').open && !busy) { if (taken(current.id)) { $('msg').textContent = 'Another donor has just reserved the rest of this request. Please choose another.'; $('fOk').disabled = true; } else if (current.qty != null) { const l = leftOf(current); $('fQty').max = l; if (Number($('fQty').value) > l) $('fQty').value = l; $('qLeft').textContent = fmt(l); } }
   } catch { flash('Reservations could not be loaded right now. You can still browse the requests.'); }
 }
 
@@ -133,6 +145,9 @@ $('list').addEventListener('click', (e) => {
   const s = SCH[current.cerd];
   $('dWhat').innerHTML = `<b>${esc(current.item)}</b> (${esc(qtyTxt(current).toLowerCase())}) for <b>${esc(s.name)}</b>, ${esc(s.caza)}<span class="ar">${esc(current.item_ar)} – ${esc(s.name_ar)}</span>`;
   $('fOrgShow').textContent = me ? me.org : ''; $('msg').textContent = ''; $('fOk').disabled = false;
+  const left = leftOf(current);
+  $('qWrap').hidden = current.qty == null;
+  if (current.qty != null) { $('fQty').max = left; $('fQty').value = left; $('qLeft').textContent = fmt(left) + (left < current.qty ? ` (of ${fmt(current.qty)} requested; the rest is already reserved)` : ''); }
   try { $('dlg').showModal(); } catch { $('dlg').setAttribute('open', ''); }
   $('fName').focus();
 });
@@ -141,6 +156,11 @@ $('frm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!current || busy) return;
   const body = { id: current.id, name: $('fName').value.trim(), contact: $('fContact').value.trim(), note: $('fNote').value.trim() };
+  if (current.qty != null) {
+    const q = Math.floor(Number($('fQty').value)), left = leftOf(current);
+    if (!(q >= 1) || q > left) { $('msg').textContent = `Please enter a number between 1 and ${left}.`; return; }
+    body.qty = q;
+  }
   if (!body.name || !body.contact) { $('msg').textContent = 'Please fill in the contact person and phone.'; return; }
   busy = true; $('fOk').disabled = true; $('msg').textContent = 'Reserving…';
   try {
@@ -153,11 +173,12 @@ $('frm').addEventListener('submit', async (e) => {
     }
     const out = await r.json().catch(() => ({}));
     if (r.status === 401) { $('dlg').close(); signOut('Your session has ended. Please sign in again.'); return; }
-    if (r.status === 409) { $('msg').textContent = `Sorry, ${out.org || 'another donor'} has just reserved this request.`; await loadStatus(); return; }
+    if (r.status === 409 && out.error === 'too_many') { await loadStatus(); const l = leftOf(current); $('fQty').max = l; $('fQty').value = l; $('qLeft').textContent = fmt(l); $('msg').textContent = `Another donor just reserved part of this. Only ${fmt(l)} still needed; please adjust and confirm.`; $('fOk').disabled = false; return; }
+    if (r.status === 409) { $('msg').textContent = `Sorry, ${out.org || 'another donor'} has just reserved the rest of this request.`; await loadStatus(); return; }
     if (!r.ok) throw new Error(out.error || r.status);
-    reserved[current.id] = { org: me.org, at: new Date().toISOString() };
+    reserved[current.id] = { parts: [...partsOf(current.id), { pid: out.pid, org: me.org, qty: out.quantity ?? null, at: new Date().toISOString() }] };
     $('dlg').close(); $('frm').reset(); render();
-    flash(`Thank you. ${current.item} for ${SCH[current.cerd].name} is now reserved for ${me.org}. The Ministry team will contact you.`);
+    flash(`Thank you. ${out.quantity ? fmt(out.quantity) + ' × ' : ''}${current.item} for ${SCH[current.cerd].name} ${out.quantity ? 'are' : 'is'} now reserved for ${me.org}. The Ministry team will contact you.`);
   } catch { $('msg').textContent = 'That did not save. Please try again in a minute.'; $('fOk').disabled = false; }
   finally { busy = false; }
 });

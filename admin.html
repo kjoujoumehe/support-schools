@@ -62,7 +62,7 @@ async function load() {
   data = ((await r.json()).pledges || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   $('msg').textContent = `${data.filter((p) => p.status === 'reserved').length} active reservations, ${data.length} records in total.`;
   $('tools').hidden = false; $('wrap').hidden = false; $('dash').hidden = false; await loadAcc(); progress();
-  $('rows').innerHTML = data.map((p) => `<tr><td>${esc((p.at || '').slice(0, 10))}</td><td>${esc(p.status)}</td><td>${esc(p.school)} (${esc(p.cerd)})</td><td>${esc(p.item)}</td><td>${esc(p.quantity ?? 'to confirm')}</td><td>${esc(p.org)}</td><td>${esc(p.email)}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td><td>${esc(p.note)}</td><td>${p.status === 'reserved' ? `<button class="ghost" data-rel="${esc(p.id)}">Release</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="11">No reservations yet.</td></tr>';
+  $('rows').innerHTML = data.map((p) => `<tr><td>${esc((p.at || '').slice(0, 10))}</td><td>${esc(p.status)}</td><td>${esc(p.school)} (${esc(p.cerd)})</td><td>${esc(p.item)}</td><td>${p.quantity_requested != null ? esc(p.quantity) + ' of ' + esc(p.quantity_requested) : esc(p.quantity ?? 'to confirm')}</td><td>${esc(p.org)}</td><td>${esc(p.email)}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td><td>${esc(p.note)}</td><td>${p.status === 'reserved' ? `<button class="ghost" data-rel="${esc(p.id)}" data-pid="${esc(p.pid || '')}">Release</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="11">No reservations yet.</td></tr>';
 }
 let items = null, accCount = 0;
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -71,12 +71,18 @@ async function progress() {
   if (!items) items = await fetch('data/items.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
   if (!items) return;
   const act = data.filter((p) => p.status === 'reserved');
-  const taken = new Map(act.map((p) => [p.id, p]));
+  const byId = new Map();
+  act.forEach((p) => { if (!byId.has(p.id)) byId.set(p.id, []); byId.get(p.id).push(p); });
+  const itemOf = Object.fromEntries(items.items.map((i) => [i.id, i]));
+  const got = (id) => (byId.get(id) || []).reduce((s, p) => s + (p.quantity_requested != null ? (p.quantity || 0) : (itemOf[id] && itemOf[id].qty) || 0), 0);
+  const covered = (id) => byId.has(id) && (itemOf[id].qty == null || got(id) >= itemOf[id].qty);
+  const taken = new Map([...byId.keys()].filter(covered).map((id) => [id, { org: byId.get(id).map((p) => p.org).join(', ') }]));
+  const partly = [...byId.keys()].filter((id) => !covered(id));
   const total = items.items.length, done = taken.size;
   const schoolsWith = new Set(items.items.map((i) => i.cerd));
   const helped = new Set(act.map((p) => p.cerd));
   const orgs = new Set(act.map((p) => p.org));
-  const k = [[`${done} / ${total}`, `requests reserved (${pct(done, total)}%)`, barH(done, total)], [`${helped.size} / ${schoolsWith.size}`, 'schools with at least one reservation', barH(helped.size, schoolsWith.size)], [orgs.size, 'donor organisations with reservations', ''], [accCount, 'donor accounts created', ''], [data.filter((p) => p.status === 'released').length, 'reservations released', '']];
+  const k = [[`${done} / ${total}`, `requests fully covered (${pct(done, total)}%)`, barH(done, total)], [`${helped.size} / ${schoolsWith.size}`, 'schools with at least one reservation', barH(helped.size, schoolsWith.size)], [partly.length, 'requests partly covered (some quantity still needed)', ''], [orgs.size, 'donor organisations with reservations', ''], [accCount, 'donor accounts created', ''], [data.filter((p) => p.status === 'released').length, 'reservations released', '']];
   $('kpis').innerHTML = k.map(([b, s, h]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(s)}</span>${h}</div>`).join('');
   $('byCat').innerHTML = items.cats.map((c) => { const all = items.items.filter((i) => i.cat === c.key); if (!all.length) return ''; const n = all.filter((i) => taken.has(i.id)).length; return `<div class="row2"><span>${esc(c.en)} <span class="muted">${esc(c.ar)}</span></span><b>${n} / ${all.length}</b><div style="grid-column:1/-1">${barH(n, all.length)}</div></div>`; }).join('');
   const recent = data.slice(0, 12);
@@ -105,7 +111,7 @@ $('reload').addEventListener('click', load);
 $('rows').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-rel]'); if (!b) return;
   b.disabled = true; b.textContent = 'Releasing…';
-  const r = await fetch(API + '/admin/release', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key }, body: JSON.stringify({ id: b.dataset.rel }) }).catch(() => null);
+  const r = await fetch(API + '/admin/release', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key }, body: JSON.stringify({ id: b.dataset.rel, pid: b.dataset.pid || undefined }) }).catch(() => null);
   if (!r || !r.ok) { b.disabled = false; b.textContent = 'Release'; $('msg').textContent = 'That release did not go through.'; return; }
   load();
 });

@@ -128,7 +128,7 @@ button{cursor:pointer}
 .act{margin-top:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .go{background:var(--hot);color:#fff;border:0;border-radius:10px;padding:10px 16px;min-height:44px;font-weight:600}
 .go[disabled]{background:var(--line);color:var(--mute);cursor:not-allowed}
-.pl{font-size:14px;color:var(--ok);font-weight:600}
+.pl{font-size:14px;color:var(--ok);font-weight:600}.pp{display:block;font-size:13px;color:var(--ok);margin-bottom:6px}.pp .ar{font-size:12px}#qWrap .hint{font-weight:400;font-size:13px;color:var(--mute)}#qWrap[hidden]{display:none}
 .rel{background:none;border:1.5px solid var(--line);border-radius:10px;padding:8px 12px;min-height:40px;font-size:14px}
 .school .rows{display:flex;flex-direction:column;gap:6px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:8px}
@@ -178,9 +178,10 @@ footer{padding:40px 0 60px;color:var(--mute);font-size:14px}
   <h2 id="dTitle">Pledge support</h2>
   <p class="det" id="dWhat"></p>
   <p class="asorg">Reserving as <b id="fOrgShow"></b></p>
+  <label id="qWrap">How many can you provide? · كم وحدة يمكنكم تقديمها؟<input id="fQty" type="number" min="1" step="1" inputmode="numeric"><span class="hint">Still needed: <b id="qLeft"></b>. You can cover part of it; the rest stays open for other donors.</span></label>
   <label>Contact person · الشخص المسؤول<input id="fName" required maxlength="120" autocomplete="name"></label>
   <label>Phone · رقم الهاتف<input id="fContact" type="tel" required maxlength="60" autocomplete="tel"></label>
-  <label>What you can provide · ما يمكنكم تقديمه<textarea id="fNote" rows="3" maxlength="600" placeholder="e.g. 20 laptops, delivered by February"></textarea></label>
+  <label>Notes (optional) · ملاحظات<textarea id="fNote" rows="3" maxlength="600" placeholder="e.g. specifications, expected delivery date"></textarea></label>
   <p class="priv">Other donors see only your organisation's name. Your email, contact person and phone go to the Ministry team only.</p>
   <p id="msg" role="status"></p>
   <div class="btns"><button type="button" class="cancel" id="fCancel">Cancel</button><button class="go" id="fOk">Reserve this request</button></div>
