@@ -17,14 +17,33 @@ button.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
 .scroll{overflow-x:auto;background:var(--card);border-radius:12px;border:1px solid var(--line)}
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:start;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{background:var(--ink);color:var(--bg)}#msg{color:var(--hot)}
+.brand{display:flex;align-items:center;gap:16px;margin-bottom:14px}.brand img{height:84px;background:#fff;border-radius:10px;padding:6px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:18px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.kpi b{display:block;font:700 30px/1.1 "Space Grotesk",Inter,sans-serif}.kpi span{font-size:13px;opacity:.8}
+.bar2{height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:6px}.bar2 i{display:block;height:100%;background:var(--hot)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin:8px 0 18px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.panel h2{font-size:18px;margin:0 0 10px}.row2{display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:14px;margin-bottom:10px}
+.act li{font-size:14px;margin-bottom:6px}.muted{opacity:.7;font-size:13px}
 </style>
 </head>
 <body>
 <main>
- <h1>Reservations – Ministry view</h1>
+ <div class="brand"><img src="logo.png" alt="Ministry of Education and Higher Education – Lebanon" onerror="this.remove()"><div><h1>Support a school – Ministry portal</h1><div class="muted">بوابة الوزارة: متابعة الحجوزات والجهات المانحة</div></div></div>
  <p>Enter the admin key to see every reservation with the donors' contact details, release a reservation, or copy the list. The Excel file is also rebuilt automatically in the private repository after every new pledge.</p>
  <form class="bar" id="login"><input id="key" type="password" placeholder="Admin key" autocomplete="current-password" required><button>Show reservations</button></form>
  <p id="msg" role="status"></p>
+ <section id="dash" hidden>
+  <div class="kpis" id="kpis"></div>
+  <div class="cols">
+   <div class="panel"><h2>Progress by type of request</h2><div id="byCat"></div></div>
+   <div class="panel"><h2>Latest activity</h2><ul class="act" id="recent" style="padding-left:18px;margin:0"></ul></div>
+  </div>
+  <div class="panel" style="margin-bottom:18px"><h2>Progress by school</h2><div class="scroll" style="border:0"><table><thead><tr><th>School</th><th>Caza</th><th>Requests</th><th>Reserved</th><th>Progress</th><th>Donors</th></tr></thead><tbody id="bySchool"></tbody></table></div></div>
+  <div class="panel" style="margin-bottom:18px"><h2>Donors</h2><div class="scroll" style="border:0"><table><thead><tr><th>Organisation</th><th>Active reservations</th><th>Schools supported</th></tr></thead><tbody id="byDonor"></tbody></table></div></div>
+  <h2 style="margin:24px 0 8px">All reservations</h2>
+ </section>
  <div class="bar" id="tools" hidden><button class="ghost" id="copy">Copy as CSV</button><button class="ghost" id="reload">Refresh</button></div>
  <div class="scroll" id="wrap" hidden><table><thead><tr><th>Date</th><th>Status</th><th>School</th><th>Item</th><th>Qty</th><th>Organisation</th><th>Account email</th><th>Contact person</th><th>Phone</th><th>Offer</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
  <div id="accWrap" hidden><h2 style="margin:28px 0 8px">Donor accounts</h2><p>To reset a forgotten password, remove the account; the organisation then creates a new one with the same email. Their reservations are kept.</p><div class="scroll"><table><thead><tr><th>Created</th><th>Organisation</th><th>Email</th><th></th></tr></thead><tbody id="accRows"></tbody></table></div></div>
@@ -42,13 +61,35 @@ async function load() {
   if (!r || r.status === 401) { $('msg').textContent = r ? 'Wrong admin key.' : 'Could not reach the server.'; return; }
   data = ((await r.json()).pledges || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   $('msg').textContent = `${data.filter((p) => p.status === 'reserved').length} active reservations, ${data.length} records in total.`;
-  $('tools').hidden = false; $('wrap').hidden = false; loadAcc();
+  $('tools').hidden = false; $('wrap').hidden = false; $('dash').hidden = false; await loadAcc(); progress();
   $('rows').innerHTML = data.map((p) => `<tr><td>${esc((p.at || '').slice(0, 10))}</td><td>${esc(p.status)}</td><td>${esc(p.school)} (${esc(p.cerd)})</td><td>${esc(p.item)}</td><td>${esc(p.quantity ?? 'to confirm')}</td><td>${esc(p.org)}</td><td>${esc(p.email)}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td><td>${esc(p.note)}</td><td>${p.status === 'reserved' ? `<button class="ghost" data-rel="${esc(p.id)}">Release</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="11">No reservations yet.</td></tr>';
+}
+let items = null, accCount = 0;
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const barH = (a, b) => `<div class="bar2"><i style="width:${pct(a, b)}%"></i></div>`;
+async function progress() {
+  if (!items) items = await fetch('data/items.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  if (!items) return;
+  const act = data.filter((p) => p.status === 'reserved');
+  const taken = new Map(act.map((p) => [p.id, p]));
+  const total = items.items.length, done = taken.size;
+  const schoolsWith = new Set(items.items.map((i) => i.cerd));
+  const helped = new Set(act.map((p) => p.cerd));
+  const orgs = new Set(act.map((p) => p.org));
+  const k = [[`${done} / ${total}`, `requests reserved (${pct(done, total)}%)`, barH(done, total)], [`${helped.size} / ${schoolsWith.size}`, 'schools with at least one reservation', barH(helped.size, schoolsWith.size)], [orgs.size, 'donor organisations with reservations', ''], [accCount, 'donor accounts created', ''], [data.filter((p) => p.status === 'released').length, 'reservations released', '']];
+  $('kpis').innerHTML = k.map(([b, s, h]) => `<div class="kpi"><b>${esc(b)}</b><span>${esc(s)}</span>${h}</div>`).join('');
+  $('byCat').innerHTML = items.cats.map((c) => { const all = items.items.filter((i) => i.cat === c.key); if (!all.length) return ''; const n = all.filter((i) => taken.has(i.id)).length; return `<div class="row2"><span>${esc(c.en)} <span class="muted">${esc(c.ar)}</span></span><b>${n} / ${all.length}</b><div style="grid-column:1/-1">${barH(n, all.length)}</div></div>`; }).join('');
+  const recent = data.slice(0, 12);
+  $('recent').innerHTML = recent.map((p) => `<li><b>${esc(p.org)}</b> ${p.status === 'released' ? 'released' : 'reserved'} ${esc(p.item)} for ${esc(p.school)} <span class="muted">${esc((p.at || '').slice(0, 16).replace('T', ' '))}</span></li>`).join('') || '<li class="muted">No activity yet.</li>';
+  const rows = items.schools.map((s) => { const all = items.items.filter((i) => i.cerd === s.cerd); const r = all.filter((i) => taken.has(i.id)); const d = [...new Set(r.map((i) => taken.get(i.id).org))]; return { s, n: all.length, r: r.length, d }; }).filter((x) => x.n).sort((a, b) => pct(b.r, b.n) - pct(a.r, a.n) || a.s.name.localeCompare(b.s.name));
+  $('bySchool').innerHTML = rows.map((x) => `<tr><td>${esc(x.s.name)} <span class="muted">${esc(x.s.cerd)}</span></td><td>${esc(x.s.caza)}</td><td>${x.n}</td><td>${x.r}</td><td style="min-width:140px">${barH(x.r, x.n)}<span class="muted">${pct(x.r, x.n)}%</span></td><td>${esc(x.d.join(', '))}</td></tr>`).join('');
+  const donors = [...orgs].map((o) => ({ o, n: act.filter((p) => p.org === o).length, s: new Set(act.filter((p) => p.org === o).map((p) => p.cerd)).size })).sort((a, b) => b.n - a.n);
+  $('byDonor').innerHTML = donors.map((d) => `<tr><td>${esc(d.o)}</td><td>${d.n}</td><td>${d.s}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No reservations yet.</td></tr>';
 }
 async function loadAcc() {
   const r = await fetch(API + '/admin/accounts', { headers: { 'X-Admin-Key': key }, cache: 'no-store' }).catch(() => null);
   if (!r || !r.ok) return;
-  const a = ((await r.json()).accounts || []).sort((x, y) => (y.created || '').localeCompare(x.created || ''));
+  const a = ((await r.json()).accounts || []); accCount = a.length; a.sort((x, y) => (y.created || '').localeCompare(x.created || ''));
   $('accWrap').hidden = false;
   $('accRows').innerHTML = a.map((x) => `<tr><td>${esc((x.created || '').slice(0, 10))}</td><td>${esc(x.org)}</td><td>${esc(x.email)}</td><td><button class="ghost" data-del="${esc(x.email)}">Remove</button></td></tr>`).join('') || '<tr><td colspan="4">No accounts yet.</td></tr>';
 }
