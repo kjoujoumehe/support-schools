@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Reservations – Ministry view</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--card:light-dark(#fff,#0c3242);--ink:light-dark(#06222e,#e6f4f9);--line:light-dark(#bcdbe6,#1c4a5c);--hot:#ff2e7e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
+main{max-width:1240px;margin:0 auto;padding:24px 20px}
+h1{font:700 32px/1.1 "Space Grotesk",Inter,sans-serif;margin:0 0 6px}
+input,button{font:inherit;font-size:16px}input{border:1.5px solid var(--line);border-radius:10px;padding:10px;min-height:44px;background:var(--card);color:var(--ink)}
+button{background:var(--hot);color:#fff;border:0;border-radius:10px;padding:10px 16px;min-height:44px;cursor:pointer}
+button.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.scroll{overflow-x:auto;background:var(--card);border-radius:12px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:start;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--ink);color:var(--bg)}#msg{color:var(--hot)}
+</style>
+</head>
+<body>
+<main>
+ <h1>Reservations – Ministry view</h1>
+ <p>Enter the admin key to see every reservation with the donors' contact details, release a reservation, or copy the list. The Excel file is also rebuilt automatically in the private repository after every new pledge.</p>
+ <form class="bar" id="login"><input id="key" type="password" placeholder="Admin key" autocomplete="current-password" required><button>Show reservations</button></form>
+ <p id="msg" role="status"></p>
+ <div class="bar" id="tools" hidden><button class="ghost" id="copy">Copy as CSV</button><button class="ghost" id="reload">Refresh</button></div>
+ <div class="scroll" id="wrap" hidden><table><thead><tr><th>Date</th><th>Status</th><th>School</th><th>Item</th><th>Qty</th><th>Organisation</th><th>Contact person</th><th>Email / phone</th><th>Offer</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+</main>
+<script src="config.js"></script>
+<script>
+{
+const API = (window.WORKER_URL || '').replace(/\/$/, '');
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let key = '', data = [];
+async function load() {
+  $('msg').textContent = 'Loading…';
+  const r = await fetch(API + '/admin/list', { headers: { 'X-Admin-Key': key }, cache: 'no-store' }).catch(() => null);
+  if (!r || r.status === 401) { $('msg').textContent = r ? 'Wrong admin key.' : 'Could not reach the server.'; return; }
+  data = ((await r.json()).pledges || []).slice().sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  $('msg').textContent = `${data.filter((p) => p.status === 'reserved').length} active reservations, ${data.length} records in total.`;
+  $('tools').hidden = false; $('wrap').hidden = false;
+  $('rows').innerHTML = data.map((p) => `<tr><td>${esc((p.at || '').slice(0, 10))}</td><td>${esc(p.status)}</td><td>${esc(p.school)} (${esc(p.cerd)})</td><td>${esc(p.item)}</td><td>${esc(p.quantity ?? 'to confirm')}</td><td>${esc(p.org)}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td><td>${esc(p.note)}</td><td>${p.status === 'reserved' ? `<button class="ghost" data-rel="${esc(p.id)}">Release</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10">No reservations yet.</td></tr>';
+}
+$('login').addEventListener('submit', (e) => { e.preventDefault(); key = $('key').value; load(); });
+$('reload').addEventListener('click', load);
+$('rows').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-rel]'); if (!b) return;
+  b.disabled = true; b.textContent = 'Releasing…';
+  const r = await fetch(API + '/admin/release', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key }, body: JSON.stringify({ id: b.dataset.rel }) }).catch(() => null);
+  if (!r || !r.ok) { b.disabled = false; b.textContent = 'Release'; $('msg').textContent = 'That release did not go through.'; return; }
+  load();
+});
+$('copy').addEventListener('click', async () => {
+  const cols = ['at', 'status', 'cerd', 'school', 'caza', 'item', 'quantity', 'org', 'name', 'contact', 'note'];
+  const csv = [cols.join(',')].concat(data.map((p) => cols.map((c) => '"' + String(p[c] ?? '').replace(/"/g, '""') + '"').join(','))).join('\n');
+  try { await navigator.clipboard.writeText(csv); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Copy failed'; }
+  setTimeout(() => { $('copy').textContent = 'Copy as CSV'; }, 2000);
+});
+}
+</script>
+</body>
+</html>

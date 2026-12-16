@@ -1,0 +1,125 @@
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+const API = (window.WORKER_URL || '').replace(/\/$/, '');
+const CAT = Object.fromEntries(D.cats.map((c) => [c.key, c]));
+const SCH = Object.fromEntries(D.schools.map((s) => [s.cerd, s]));
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n).toLocaleString('en-US');
+const qtyTxt = (n) => n.qty == null ? 'Quantity to confirm' : 'Quantity: ' + fmt(n.qty);
+const qtyAr = (n) => n.qty == null ? 'الكمية تُحدَّد مع المدرسة' : 'الكمية: ' + n.qty;
+const ITEMS = D.items;
+
+let view = 'need', cats = new Set(), reserved = {}, current = null, busy = false;
+try { const v = localStorage.getItem('mv'); if (v === 'school' || v === 'need') view = v; } catch {}
+[...new Set(D.schools.map((s) => s.caza))].sort().forEach((c) => $('caza').add(new Option(c, c)));
+
+const taken = (id) => reserved[id] && reserved[id].org;
+function filtered() {
+  const q = $('q').value.trim().toLowerCase(), cz = $('caza').value, st = $('status').value;
+  return ITEMS.filter((n) => {
+    const s = SCH[n.cerd];
+    if (cats.size && !cats.has(n.cat)) return false;
+    if (cz && s.caza !== cz) return false;
+    if (st === 'open' && taken(n.id)) return false;
+    if (st === 'taken' && !taken(n.id)) return false;
+    if (q && !(s.name + ' ' + s.name_ar + ' ' + s.caza + ' ' + s.cerd + ' ' + n.item + ' ' + n.item_ar).toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function sortSchools(list) {
+  const k = $('sort').value, open = (c) => ITEMS.filter((n) => n.cerd === c && !taken(n.id)).length;
+  return list.sort((a, b) => k === 'students' ? b.students - a.students : k === 'needs' ? open(b.cerd) - open(a.cerd) || b.students - a.students : k === 'caza' ? a.caza.localeCompare(b.caza) || a.name.localeCompare(b.name) : a.name.localeCompare(b.name));
+}
+function action(n, short) {
+  const p = reserved[n.id];
+  if (p && p.org) return `<span class="pl">✓ Reserved by ${esc(p.org)}<span class="ar">محجوز من ${esc(p.org)}</span></span>`;
+  return `<button class="go" data-pick="${esc(n.id)}">${short ? 'Support' : 'I can support this'}</button>`;
+}
+function extra() {
+  if (view !== 'school' || cats.size || $('status').value !== 'all') return [];
+  const q = $('q').value.trim().toLowerCase(), cz = $('caza').value;
+  return D.schools.filter((s) => !D.items.some((n) => n.cerd === s.cerd) && (!cz || s.caza === cz) && (!q || (s.name + ' ' + s.name_ar + ' ' + s.caza + ' ' + s.cerd).toLowerCase().includes(q))).map((s) => s.cerd);
+}
+function noReq(s) {
+  if (D.items.some((n) => n.cerd === s.cerd)) return '';
+  const closed = /closed/i.test(s.track || '');
+  return `<p class="noreq">${closed ? 'No requests: the school is closed this year.' : 'No requests: the school reported no needs in the phone survey.'}<span class="ar">${closed ? 'لا طلبات: المدرسة مقفلة هذا العام.' : 'لا طلبات: لم تذكر المدرسة أي حاجات في الاتصال الهاتفي.'}</span></p>`;
+}
+function say(s) {
+  const rows = [['Priorities', 'الأولويات', s.priorities, s.priorities_ar], ['Quantities', 'الكميات', s.quantities, s.quantities_ar], ['Costs stated', 'الكلفة المذكورة', s.costs, s.costs_ar], ['Comments', 'ملاحظات', s.notes, s.notes_ar]].filter((r) => r[2]);
+  if (!rows.length) return '';
+  return `<details class="more"><summary>What the principal said · ما قاله مدير المدرسة</summary>${rows.map((r) => `<p class="said"><b>${r[0]}:</b> ${esc(r[2])}${r[3] ? `<span class="ar"><b>${r[1]}:</b> ${esc(r[3])}</span>` : ''}</p>`).join('')}</details>`;
+}
+function meta(s) { return `<div class="meta"><span class="tag">${esc(s.caza)}</span><span class="tag">${fmt(s.students)} student${s.students === 1 ? '' : 's'}</span><span class="tag">CERD ${esc(s.cerd)}</span>${s.track ? `<span class="tag">${esc(s.track)}</span>` : ''}${s.damage && !/^(No Damage|Not recorded)$/.test(s.damage) ? `<span class="tag dmg">${esc(s.damage)} · ${esc(s.damage_ar)}</span>` : ''}${s.area ? `<span class="tag">${esc(s.area)} · ${esc(s.area_ar)}</span>` : ''}</div>${say(s)}`; }
+function render() {
+  const list = filtered(), total = ITEMS.length, t = ITEMS.filter((n) => taken(n.id)).length;
+  $('sOpen').textContent = fmt(total - t); $('sTaken').textContent = fmt(t);
+  $('sSchools').textContent = fmt(D.schools.length); $('sStudents').textContent = fmt(D.schools.reduce((a, s) => a + s.students, 0));
+  $('pBar').style.width = (total ? (t / total) * 100 : 0) + '%';
+  $('chips').innerHTML = D.cats.map((c) => { const n = ITEMS.filter((x) => x.cat === c.key && !taken(x.id)).length; return `<button class="chip" data-cat="${c.key}" aria-pressed="${cats.has(c.key)}">${esc(c.en)}<small>${n}</small></button>`; }).join('');
+  $('count').textContent = `${list.length} request${list.length === 1 ? '' : 's'} shown · ${new Set([...list.map((n) => n.cerd), ...extra()]).size} schools`;
+  if (!list.length && !extra().length) { $('list').innerHTML = '<p class="empty">No requests match these filters.</p>'; return; }
+  if (view === 'need') {
+    $('list').innerHTML = D.cats.filter((c) => list.some((n) => n.cat === c.key)).map((c) => {
+      const items = list.filter((n) => n.cat === c.key);
+      const order = sortSchools([...new Set(items.map((n) => n.cerd))].map((x) => SCH[x])).map((s) => s.cerd);
+      const ordered = items.slice().sort((a, b) => order.indexOf(a.cerd) - order.indexOf(b.cerd));
+      return `<section><div class="cat"><h2>${esc(c.en)}</h2><span class="ar">${esc(c.ar)}</span><span class="note">${items.length} request${items.length === 1 ? '' : 's'}</span></div><div class="grid">${ordered.map((n) => { const s = SCH[n.cerd]; return `<article class="card${taken(n.id) ? ' taken' : ''}"><p class="need">${esc(n.item)}<span class="ar">${esc(n.item_ar)}</span></p><p class="qty${n.qty == null ? ' tbc' : ''}">${esc(qtyTxt(n))}<span class="ar">${esc(qtyAr(n))}</span></p><h3>${esc(s.name)}</h3><span class="ar">${esc(s.name_ar)}</span>${meta(s)}<div class="act">${action(n)}</div></article>`; }).join('')}</div></section>`;
+    }).join('');
+  } else {
+    const schools = sortSchools([...new Set([...list.map((n) => n.cerd), ...extra()])].map((c) => SCH[c]));
+    $('list').innerHTML = `<div class="grid" style="margin-top:18px">${schools.map((s) => `<article class="card school"><h3>${esc(s.name)}</h3><span class="ar">${esc(s.name_ar)}</span>${meta(s)}<div class="rows">${noReq(s)}${list.filter((n) => n.cerd === s.cerd).map((n) => `<div class="row${taken(n.id) ? ' taken' : ''}"><span><span class="need">${esc(n.item)}</span> <span class="qty${n.qty == null ? ' tbc' : ''}">· ${esc(n.qty == null ? 'qty to confirm' : fmt(n.qty))}</span><span class="ar" style="font-size:13px">${esc(n.item_ar)} · ${esc(n.qty == null ? 'الكمية تُحدَّد' : n.qty)}</span></span><span class="act">${action(n, true)}</span></div>`).join('')}</div></article>`).join('')}</div>`;
+  }
+}
+function setView(v) { view = v; $('vNeed').setAttribute('aria-pressed', v === 'need'); $('vSchool').setAttribute('aria-pressed', v === 'school'); try { localStorage.setItem('mv', v); } catch {} render(); }
+$('vNeed').addEventListener('click', () => setView('need'));
+$('vSchool').addEventListener('click', () => setView('school'));
+['q', 'caza', 'status', 'sort'].forEach((id) => $(id).addEventListener('input', render));
+$('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; const k = b.dataset.cat; cats.has(k) ? cats.delete(k) : cats.add(k); render(); });
+function flash(t) { const a = $('access'); a.textContent = t; a.hidden = !t; }
+
+async function loadStatus() {
+  if (!API || API.includes('YOUR-NAME')) { flash('Reservations are not connected yet (set the Worker address in config.js).'); return; }
+  try {
+    const r = await fetch(API + '/status', { cache: 'no-store' });
+    if (!r.ok) throw new Error();
+    reserved = (await r.json()).reserved || {};
+    if ($('access').textContent.startsWith('Reservations could not')) flash('');
+    render();
+    if (current && $('dlg').open && taken(current.id) && !busy) { $('msg').textContent = 'Another donor has just reserved this request. Please choose another.'; $('fOk').disabled = true; }
+  } catch { flash('Reservations could not be loaded right now. You can still browse the requests.'); }
+}
+
+$('list').addEventListener('click', (e) => {
+  const p = e.target.closest('[data-pick]'); if (!p) return;
+  current = ITEMS.find((n) => n.id === p.dataset.pick); if (!current) return;
+  const s = SCH[current.cerd];
+  $('dWhat').innerHTML = `<b>${esc(current.item)}</b> (${esc(qtyTxt(current).toLowerCase())}) for <b>${esc(s.name)}</b>, ${esc(s.caza)}<span class="ar">${esc(current.item_ar)} – ${esc(s.name_ar)}</span>`;
+  $('msg').textContent = ''; $('fOk').disabled = false;
+  try { $('dlg').showModal(); } catch { $('dlg').setAttribute('open', ''); }
+  $('fOrg').focus();
+});
+$('fCancel').addEventListener('click', () => $('dlg').close());
+$('frm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!current || busy) return;
+  const body = { id: current.id, org: $('fOrg').value.trim(), name: $('fName').value.trim(), contact: $('fContact').value.trim(), note: $('fNote').value.trim(), website: $('fWeb').value };
+  if (!body.org || !body.name || !body.contact) { $('msg').textContent = 'Please fill in your organisation, name and contact.'; return; }
+  busy = true; $('fOk').disabled = true; $('msg').textContent = 'Reserving…';
+  try {
+    const r = await fetch(API + '/pledge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const out = await r.json().catch(() => ({}));
+    if (r.status === 409) { $('msg').textContent = `Sorry, ${out.org || 'another donor'} has just reserved this request.`; await loadStatus(); return; }
+    if (!r.ok) throw new Error(out.error || r.status);
+    reserved[current.id] = { org: body.org, at: new Date().toISOString() };
+    $('dlg').close(); $('frm').reset(); render();
+    flash(`Thank you. ${current.item} for ${SCH[current.cerd].name} is now reserved for ${body.org}. The Ministry team will contact you.`);
+  } catch { $('msg').textContent = 'That did not save. Please try again in a minute.'; $('fOk').disabled = false; }
+  finally { busy = false; }
+});
+
+render();
+loadStatus();
+setInterval(() => { if (!document.hidden) loadStatus(); }, 30000);
+}
