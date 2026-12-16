@@ -144,7 +144,13 @@ $('frm').addEventListener('submit', async (e) => {
   if (!body.name || !body.contact) { $('msg').textContent = 'Please fill in the contact person and phone.'; return; }
   busy = true; $('fOk').disabled = true; $('msg').textContent = 'Reserving…';
   try {
-    const r = await fetch(API + '/pledge', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authH() }, body: JSON.stringify(body) });
+    let r;
+    for (let k = 0; k < 3; k++) {
+      r = await fetch(API + '/pledge', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authH() }, body: JSON.stringify(body) });
+      if (r.status !== 503) break;
+      $('msg').textContent = 'Many donors are reserving right now. Retrying…';
+      await new Promise((res) => setTimeout(res, 1500 + Math.random() * 1500));
+    }
     const out = await r.json().catch(() => ({}));
     if (r.status === 401) { $('dlg').close(); signOut('Your session has ended. Please sign in again.'); return; }
     if (r.status === 409) { $('msg').textContent = `Sorry, ${out.org || 'another donor'} has just reserved this request.`; await loadStatus(); return; }
