@@ -19,7 +19,7 @@ const partsOf = (id) => { const e = reserved[id]; if (!e) return []; if (Array.i
 const leftOf = (n) => { const p = partsOf(n.id); if (n.qty == null) return p.length ? 0 : null; return Math.max(0, n.qty - p.reduce((s, x) => s + (x.qty || 0), 0)); };
 const taken = (id) => leftOf(ITEM[id]) === 0;
 const partial = (n) => partsOf(n.id).length > 0 && !taken(n.id);
-const whoTxt = (n) => partsOf(n.id).map((p) => esc(p.org) + (n.qty != null && p.qty ? ' (' + fmt(p.qty) + ')' : '')).join(', ');
+const whoTxt = (n) => partsOf(n.id).map((p) => esc(p.org) + (n.qty != null && p.qty ? ' (' + fmt(p.qty) + ')' : '') + (p.st === 'approved' ? ' ✓' : p.st === 'pending' ? ' <span class="st-p">(pending approval)</span>' : '')).join(', ');
 function filtered() {
   const q = $('q').value.trim().toLowerCase(), cz = $('caza').value, st = $('status').value;
   return ITEMS.filter((n) => {
@@ -102,7 +102,57 @@ function enter(user) {
   document.body.classList.remove('locked'); window.scrollTo(0, 0);
   render(); loadStatus();
 }
-function signOut(msg) { tok = ''; me = null; try { localStorage.removeItem('tok'); } catch {} $('who').hidden = true; showGate(msg); }
+// ---- my reservations & photos ----
+const ST = { pending: ['Pending Ministry approval', 'بانتظار موافقة الوزارة', 'b-pending'], reserved: ['Pending Ministry approval', 'بانتظار موافقة الوزارة', 'b-pending'], approved: ['✓ Approved by the Ministry', 'تمت الموافقة', 'b-approved'], released: ['Released', 'أُلغي', 'b-other'], declined: ['Not approved', 'لم تتم الموافقة', 'b-other'] };
+async function photoURL(path) {
+  const r = await fetch(API + '/my/photo?path=' + encodeURIComponent(path), { headers: authH() });
+  return r.ok ? URL.createObjectURL(await r.blob()) : '';
+}
+function shrink(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, 1600 / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg', 0.82).split(',')[1]); };
+    img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('not an image')); };
+    img.src = u;
+  });
+}
+async function loadMine() {
+  const box = $('mineList'); box.innerHTML = '<p class="hint2">Loading…</p>';
+  const r = await fetch(API + '/my', { headers: authH(), cache: 'no-store' }).catch(() => null);
+  if (!r || r.status === 401) { if (r) signOut('Please sign in again.'); else box.innerHTML = '<p class="hint2">Could not reach the server.</p>'; return; }
+  const list = ((await r.json()).pledges || []).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  if (!list.length) { box.innerHTML = '<p class="hint2">You have no reservations yet.</p>'; return; }
+  box.innerHTML = list.map((p, i) => { const s = ST[p.status] || [p.status, '', 'b-other']; return `<div class="mrow" data-i="${i}"><div><b>${esc(p.item)}</b>${p.quantity ? ' · ' + fmt(p.quantity) + (p.quantity_requested ? ' of ' + fmt(p.quantity_requested) : '') : ''} — ${esc(p.school)}, ${esc(p.caza)}</div><div><span class="badge ${s[2]}">${esc(s[0])} · ${esc(s[1])}</span></div>${p.status === 'approved' ? `<div class="thumbs" data-th="${i}"></div><div class="upl"><input type="file" accept="image/*" multiple data-file="${i}" aria-label="Choose photos"><input type="text" maxlength="300" placeholder="Short caption (optional)" data-cap="${i}"><button class="go" type="button" data-up="${i}">Upload photos</button><span class="hint2" data-msg="${i}"></span></div>` : ''}</div>`; }).join('');
+  box._list = list;
+  list.forEach(async (p, i) => {
+    if (p.status !== 'approved' || !p.photos.length) return;
+    const th = box.querySelector(`[data-th="${i}"]`);
+    for (const f of p.photos) { const u = await photoURL(f.path); const fig = document.createElement('figure'); const im = document.createElement('img'); im.src = u; im.alt = f.caption || 'Photo'; const cap = document.createElement('figcaption'); cap.textContent = f.caption || ''; fig.append(im, cap); th.append(fig); }
+  });
+}
+$('myBtn').addEventListener('click', () => { $('mine').hidden = false; $('mine').scrollIntoView({ behavior: 'smooth' }); loadMine(); });
+$('mineClose').addEventListener('click', () => { $('mine').hidden = true; });
+$('mineList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-up]'); if (!b) return;
+  const i = b.dataset.up, box = $('mineList'), p = box._list[i];
+  const files = [...box.querySelector(`[data-file="${i}"]`).files], msg = box.querySelector(`[data-msg="${i}"]`);
+  const caption = box.querySelector(`[data-cap="${i}"]`).value.trim();
+  if (!files.length) { msg.textContent = 'Choose one or more photos first.'; return; }
+  b.disabled = true; let ok = 0;
+  for (const [k, f] of files.entries()) {
+    msg.textContent = `Uploading ${k + 1} of ${files.length}…`;
+    try {
+      const data = await shrink(f);
+      const r = await fetch(API + '/photo', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authH() }, body: JSON.stringify({ pid: p.pid, data, caption }) });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) { msg.textContent = out.error === 'too_many_photos' ? 'You have reached 20 photos for this reservation.' : 'A photo could not be uploaded. Please try again.'; break; }
+      ok++;
+    } catch { msg.textContent = `"${f.name}" is not a photo we can read.`; }
+  }
+  b.disabled = false;
+  if (ok) { msg.textContent = `${ok} photo${ok === 1 ? '' : 's'} uploaded. Thank you.`; setTimeout(loadMine, 1200); }
+});
+function signOut(msg) { $('mine').hidden = true; tok = ''; me = null; try { localStorage.removeItem('tok'); } catch {} $('who').hidden = true; showGate(msg); }
 function gateTab(up) { $('fUp').hidden = !up; $('fIn').hidden = up; $('tUp').setAttribute('aria-pressed', up); $('tIn').setAttribute('aria-pressed', !up); (up ? $('uOrg') : $('iEmail')).focus(); }
 $('tIn').addEventListener('click', () => gateTab(false));
 $('tUp').addEventListener('click', () => gateTab(true));
@@ -176,9 +226,9 @@ $('frm').addEventListener('submit', async (e) => {
     if (r.status === 409 && out.error === 'too_many') { await loadStatus(); const l = leftOf(current); $('fQty').max = l; $('fQty').value = l; $('qLeft').textContent = fmt(l); $('msg').textContent = `Another donor just reserved part of this. Only ${fmt(l)} still needed; please adjust and confirm.`; $('fOk').disabled = false; return; }
     if (r.status === 409) { $('msg').textContent = `Sorry, ${out.org || 'another donor'} has just reserved the rest of this request.`; await loadStatus(); return; }
     if (!r.ok) throw new Error(out.error || r.status);
-    reserved[current.id] = { parts: [...partsOf(current.id), { pid: out.pid, org: me.org, qty: out.quantity ?? null, at: new Date().toISOString() }] };
+    reserved[current.id] = { parts: [...partsOf(current.id), { pid: out.pid, org: me.org, qty: out.quantity ?? null, at: new Date().toISOString(), st: 'pending' }] };
     $('dlg').close(); $('frm').reset(); render();
-    flash(`Thank you. ${out.quantity ? fmt(out.quantity) + ' × ' : ''}${current.item} for ${SCH[current.cerd].name} ${out.quantity ? 'are' : 'is'} now reserved for ${me.org}. The Ministry team will contact you.`);
+    flash(`Thank you. ${out.quantity ? fmt(out.quantity) + ' × ' : ''}${current.item} for ${SCH[current.cerd].name} ${out.quantity ? 'are' : 'is'} now reserved for ${me.org} and waiting for Ministry approval. You can follow it under "My reservations".`);
   } catch { $('msg').textContent = 'That did not save. Please try again in a minute.'; $('fOk').disabled = false; }
   finally { busy = false; }
 });
