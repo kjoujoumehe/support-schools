@@ -156,5 +156,16 @@
     "st": "approved"
    }
   ]
+ },
+ "1299-1": {
+  "parts": [
+   {
+    "pid": "1299-1.mxzz9dhullk4",
+    "org": "Thaki NGO",
+    "qty": 20,
+    "at": "2026-12-23T10:16:07.590Z",
+    "st": "pending"
+   }
+  ]
  }
 }
